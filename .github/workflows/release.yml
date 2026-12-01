@@ -116,6 +116,6 @@ jobs:
               target_commitish: context.sha,
               prerelease: tag.includes('-'),
               generate_release_notes: true,
-              body: `OCI image: \`${image}\`\n\nUse the image with the documented \`snapshot\` and \`check\` commands.`,
+              body: `OCI image: \`${image}\`\n\nUse the image with the documented \`snapshot\`, \`check\` and \`audit\` commands.`,
             });
             core.info(`Published ${created.data.html_url}`);

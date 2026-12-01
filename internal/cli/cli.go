@@ -3,7 +3,6 @@ package cli
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -14,17 +13,8 @@ import (
 	"strings"
 	"time"
 
-	_ "github.com/go-sql-driver/mysql"
-	_ "github.com/lib/pq"
-	_ "github.com/microsoft/go-mssqldb"
-	_ "modernc.org/sqlite"
-
+	"github.com/jmeiracorbal/schema-guard/audit"
 	"github.com/jmeiracorbal/schema-guard/diff"
-	"github.com/jmeiracorbal/schema-guard/engines/mariadb"
-	"github.com/jmeiracorbal/schema-guard/engines/mysql"
-	"github.com/jmeiracorbal/schema-guard/engines/postgres"
-	"github.com/jmeiracorbal/schema-guard/engines/sqlite"
-	"github.com/jmeiracorbal/schema-guard/engines/sqlserver"
 	"github.com/jmeiracorbal/schema-guard/schema"
 	"github.com/jmeiracorbal/schema-guard/snapshot"
 )
@@ -33,6 +23,9 @@ const (
 	ExitOK    = 0
 	ExitError = 1
 	ExitDrift = 2
+	// ExitAudit shares its value with ExitDrift: both mean the database does
+	// not match what the project declared.
+	ExitAudit = 2
 )
 
 type stringFlags []string
@@ -47,15 +40,18 @@ func (s *stringFlags) Set(value string) error {
 }
 
 type settings struct {
-	engine   string
-	schemas  stringFlags
-	timeout  time.Duration
-	expected string
-	output   string
-	format   string
+	engine    string
+	schemas   stringFlags
+	timeout   time.Duration
+	expected  string
+	output    string
+	format    string
+	rules     string
+	allowData bool
 }
 
-// Run returns 0 for success, 2 for structural drift and 1 for failures.
+// Run returns 0 for success, 2 for structural drift or audit violations and 1
+// for failures.
 // Database credentials are read from SCHEMA_GUARD_DSN, never CLI arguments.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string, version string) int {
 	if len(args) == 0 {
@@ -71,7 +67,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return exitFromError(err, stderr)
 	}
 	command := args[0]
-	if command != "snapshot" && command != "check" {
+	if command != "snapshot" && command != "check" && command != "audit" {
 		fmt.Fprintf(stderr, "unknown command %q\n", command)
 		printUsage(stderr)
 		return ExitError
@@ -82,11 +78,16 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 	flags.StringVar(&cfg.engine, "engine", "", "database engine: postgresql, mysql, mariadb, sqlite, sqlserver")
 	flags.Var(&cfg.schemas, "schema", "database schema to inspect (repeatable)")
 	flags.DurationVar(&cfg.timeout, "timeout", cfg.timeout, "maximum inspection duration")
-	if command == "snapshot" {
+	switch command {
+	case "snapshot":
 		flags.StringVar(&cfg.output, "output", cfg.output, "output snapshot path, or - for standard output")
-	} else {
+	case "check":
 		flags.StringVar(&cfg.expected, "expected", "", "path to the expected schema snapshot")
 		flags.StringVar(&cfg.format, "format", cfg.format, "drift report format: text or json")
+	case "audit":
+		flags.StringVar(&cfg.rules, "rules", "", "path to the audit rules file")
+		flags.StringVar(&cfg.format, "format", cfg.format, "audit report format: text or json")
+		flags.BoolVar(&cfg.allowData, "allow-data", false, "run rules that read row data")
 	}
 	if err := flags.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -106,6 +107,10 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		fmt.Fprintln(stderr, "check requires --expected and --format text|json")
 		return ExitError
 	}
+	if command == "audit" && (cfg.rules == "" || (cfg.format != "text" && cfg.format != "json")) {
+		fmt.Fprintln(stderr, "audit requires --rules and --format text|json")
+		return ExitError
+	}
 	engine := schema.Engine(cfg.engine)
 	switch engine {
 	case schema.PostgreSQL, schema.MySQL, schema.MariaDB, schema.SQLite, schema.SQLServer:
@@ -113,6 +118,15 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		fmt.Fprintf(stderr, "unsupported engine %q\n", engine)
 		return ExitError
 	}
+	// Rules are validated before anything touches the database: a broken rules file needs neither a DSN nor a connection.
+	var rules *audit.Rules
+	if command == "audit" {
+		var err error
+		if rules, err = audit.Load(cfg.rules); err != nil {
+			return exitFromError(err, stderr)
+		}
+	}
+
 	dsn := getenv("SCHEMA_GUARD_DSN")
 	if dsn == "" {
 		fmt.Fprintln(stderr, "SCHEMA_GUARD_DSN environment variable is required")
@@ -121,65 +135,42 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 
 	ctx, cancel := context.WithTimeout(ctx, cfg.timeout)
 	defer cancel()
-	actual, err := inspect(ctx, engine, dsn, []string(cfg.schemas))
+	conn, err := connect(ctx, engine, dsn, []string(cfg.schemas))
 	if err != nil {
 		return exitFromError(err, stderr)
 	}
-	if command == "snapshot" {
-		data, err := snapshot.Marshal(actual)
+	defer conn.close()
+
+	switch command {
+	case "snapshot":
+		actual, err := conn.inspector.Inspect(ctx)
 		if err != nil {
 			return exitFromError(err, stderr)
 		}
-		data = append(data, '\n')
-		if cfg.output == "-" {
-			_, err = stdout.Write(data)
-		} else {
-			err = writeAtomic(cfg.output, data)
+		return writeSnapshot(actual, cfg, stdout, stderr)
+	case "check":
+		actual, err := conn.inspector.Inspect(ctx)
+		if err != nil {
+			return exitFromError(err, stderr)
 		}
-		return exitFromError(err, stderr)
+		return check(actual, cfg, stdout, stderr)
+	default:
+		return runAudit(ctx, conn, rules, cfg, stdout, stderr)
 	}
-	return check(actual, cfg, stdout, stderr)
 }
 
-func inspect(ctx context.Context, engine schema.Engine, dsn string, schemas []string) (schema.Snapshot, error) {
-	driver := string(engine)
-	switch engine {
-	case schema.PostgreSQL:
-		driver = "postgres"
-	case schema.MariaDB:
-		driver = "mysql"
-	}
-	db, err := sql.Open(driver, dsn)
+func writeSnapshot(actual schema.Snapshot, cfg settings, stdout, stderr io.Writer) int {
+	data, err := snapshot.Marshal(actual)
 	if err != nil {
-		return schema.Snapshot{}, fmt.Errorf("initialize database connection: %w", err)
+		return exitFromError(err, stderr)
 	}
-	defer db.Close()
-	if engine == schema.SQLite {
-		// Named attached databases and in-memory connections are connection-local.
-		db.SetMaxOpenConns(1)
+	data = append(data, '\n')
+	if cfg.output == "-" {
+		_, err = stdout.Write(data)
+	} else {
+		err = writeAtomic(cfg.output, data)
 	}
-	if err := db.PingContext(ctx); err != nil {
-		return schema.Snapshot{}, fmt.Errorf("database connectivity: %w", err)
-	}
-	var inspector interface {
-		Inspect(context.Context) (schema.Snapshot, error)
-	}
-	switch engine {
-	case schema.PostgreSQL:
-		inspector, err = postgres.New(db, postgres.Options{Schemas: schemas})
-	case schema.MySQL:
-		inspector, err = mysql.New(db, mysql.Options{Schemas: schemas})
-	case schema.MariaDB:
-		inspector, err = mariadb.New(db, mariadb.Options{Schemas: schemas})
-	case schema.SQLite:
-		inspector, err = sqlite.New(db, sqlite.Options{Schemas: schemas})
-	case schema.SQLServer:
-		inspector, err = sqlserver.New(db, sqlserver.Options{Schemas: schemas})
-	}
-	if err != nil {
-		return schema.Snapshot{}, fmt.Errorf("configure %s inspector: %w", engine, err)
-	}
-	return inspector.Inspect(ctx)
+	return exitFromError(err, stderr)
 }
 
 type report struct {
@@ -292,7 +283,7 @@ func exitFromError(err error, stderr io.Writer) int {
 }
 
 func printUsage(out io.Writer) {
-	fmt.Fprintln(out, "Usage: schema-guard snapshot|check|version [flags]")
-	fmt.Fprintln(out, "Set SCHEMA_GUARD_DSN to the database connection string (required for snapshot/check).")
-	fmt.Fprintln(out, "Use 'schema-guard snapshot -h' or 'schema-guard check -h' for command flags.")
+	fmt.Fprintln(out, "Usage: schema-guard snapshot|check|audit|version [flags]")
+	fmt.Fprintln(out, "Set SCHEMA_GUARD_DSN to the database connection string (required for snapshot/check/audit).")
+	fmt.Fprintln(out, "Use 'schema-guard <command> -h' for command flags.")
 }

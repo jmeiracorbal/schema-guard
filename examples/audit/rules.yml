@@ -1,0 +1,8 @@
+# Example rules file. Paths in `file` are relative to this directory.
+version: 1
+rules:
+  - name: no-violations
+    severity: error
+    sql:
+      file: no_violations.sql
+      reads: metadata
