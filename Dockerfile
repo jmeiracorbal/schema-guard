@@ -14,7 +14,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
 
 FROM scratch
 LABEL org.opencontainers.image.source="https://github.com/jmeiracorbal/schema-guard" \
-      org.opencontainers.image.description="Read-only multi-engine database schema drift detection" \
+      org.opencontainers.image.description="Read-only multi-engine database schema drift detection and auditing" \
       org.opencontainers.image.licenses="MIT"
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/schema-guard /schema-guard

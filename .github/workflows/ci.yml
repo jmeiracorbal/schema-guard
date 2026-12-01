@@ -87,6 +87,9 @@ jobs:
           docker run --rm -e SCHEMA_GUARD_DSN=file::memory: \
             -v "$GITHUB_WORKSPACE/examples:/workspace/examples:ro" \
             schema-guard:ci check --engine sqlite --expected /workspace/examples/empty-sqlite.json --format json
+          docker run --rm -e SCHEMA_GUARD_DSN=file::memory: \
+            -v "$GITHUB_WORKSPACE/examples:/workspace/examples:ro" \
+            schema-guard:ci audit --engine sqlite --rules /workspace/examples/audit/rules.yml --format json
 
   engines:
     name: Engines

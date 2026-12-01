@@ -43,7 +43,7 @@ jobs:
           cache: false
 
       - name: Run PostgreSQL integration tests
-        run: go test -race -count=1 -tags=integration ./engines/postgres/...
+        run: go test -race -count=1 -tags=integration ./engines/postgres/... ./audit/...
 
   mysql-integration:
     name: MySQL 8.4
