@@ -1,12 +1,12 @@
 # Getting started
 
-This guide takes a project from nothing to schema-guard running in CI. Every command and output below comes from a real run of [`examples/payments/run.sh`](../examples/payments/run.sh), which you can execute yourself (it needs Docker and Go and uses a throwaway PostgreSQL):
+The commands and output below come from [`examples/payments/run.sh`](../examples/payments/run.sh). It needs Docker and Go and starts a temporary PostgreSQL container:
 
 ```sh
 ./examples/payments/run.sh
 ```
 
-The example is a `payments` supertype with three subtypes (`card`, `transfer`, `cash`). schema-guard knows nothing about it: the structure comes from your database and the rules from files in your repository.
+The example has a `payments` supertype and three subtypes (`card`, `transfer`, `cash`). The database defines that structure; files in your repository declare the audit rules.
 
 ## The two questions
 
@@ -15,7 +15,7 @@ The example is a `payments` supertype with three subtypes (`card`, `transfer`, `
 | `check` | Did the schema change since I last approved it? | an approved snapshot |
 | `audit` | Does the database satisfy the rules my project declares? | a rules file |
 
-They complement each other. `check` catches any structural change, intended or not. `audit` catches violations `check` cannot see, such as rows that break an invariant, and states rules in terms of intent rather than of the current shape.
+`check` catches structural changes, whether intended or not. `audit` checks project rules, including row-level invariants that a schema snapshot cannot capture.
 
 All commands read the connection string from `SCHEMA_GUARD_DSN` (never from arguments) and only read from the database.
 
@@ -45,7 +45,7 @@ Exit `0` means no drift, `2` drift, `1` a failure to run (bad arguments, unreach
 A rules file lists what must hold. The two kinds of rule are:
 
 - `supertype_subtype`: built in, checks the structure of a hierarchy (PostgreSQL only).
-- `sql`: your own query. It returns the rows that **break** the invariant, as columns `subject` and `detail`. No rows means the rule passes.
+- `sql`: your own query. It returns the rows that break the invariant, as columns `subject` and `detail`. No rows means the rule passes.
 
 [`examples/payments/audit/rules.yml`](../examples/payments/audit/rules.yml):
 
@@ -86,7 +86,7 @@ Audit passed: 3 rule(s), 0 error(s), 1 warning(s)
 (exit 0)
 ```
 
-The warning is listed and the run still passes. Rules are validated before touching the database, so you can edit them without a connection and get errors for typos, unknown fields and queries that break the column contract.
+Rules are validated before touching the database, so typos and unknown fields can be reported without a connection. SQL query results are checked for the required columns when the rule runs.
 
 ## 4. Evolve the schema
 
@@ -105,11 +105,9 @@ If the change is intended, regenerate the snapshot in the same commit as the mig
 schema-guard snapshot --engine postgresql --schema public --output schema/expected.json
 ```
 
-If it is not intended, `check` just did its job.
+## 5. Check drift and rule violations
 
-## 5. See it catch real problems
-
-**A guard disabled and a bad row inserted.** `check` sees the disabled constraint trigger; `audit` sees the row it would have rejected:
+A disabled guard trigger lets a bad row through. `check` sees the disabled constraint trigger; `audit` sees the row it would have rejected:
 
 ```
 $ schema-guard check ...
@@ -124,7 +122,7 @@ Audit failed: 3 rule(s), 1 error(s), 1 warning(s)
 (exit 2)
 ```
 
-**A foreign key replaced by one without `ON DELETE CASCADE`.** `check` reports it as a modified constraint and `audit` explains why it breaks the hierarchy:
+Replacing a foreign key with one that lacks `ON DELETE CASCADE` breaks the hierarchy. `check` reports the modified constraint and `audit` explains the violation:
 
 ```json
 {
@@ -161,13 +159,13 @@ docker run --rm --network host \
   audit --engine postgresql --schema public --rules /workspace/audit/rules.yml --allow-data --format text
 ```
 
-Either command exits `2` when it finds something, which fails the job. Pin a version tag rather than `latest` so a new release never changes your pipeline silently.
+`check` exits `2` for drift; `audit` exits `2` when an error rule has violations. Pin a version tag so a new release does not change your pipeline without a version update.
 
 ## Good practice
 
-- Run `audit` against a database built from migrations (and seeds, if your rules read data). It validates the project, not production.
-- Connect with a role that can only read. The read-only boundary schema-guard enforces is defence in depth, not access control.
+- Run `audit` against a database built from migrations (and seeds, if your rules read data) to check them before deployment.
+- Connect with a role that can only read, even though schema-guard enforces a read-only boundary.
 - Review a rules file like code: a `sql` rule runs with your database account.
-- Keep `reads` honest. schema-guard cannot verify what a query touches.
+- Declare `reads: data` when a rule reads rows; schema-guard cannot verify what a query touches.
 
 See the [README](../README.md#audit-rules) for the full rules reference and the list of guarantees.

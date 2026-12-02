@@ -77,8 +77,9 @@ func inspectConstraints(ctx context.Context, tx *sql.Tx, filter any, result *sch
 		case "n":
 			constraint.Type = schema.NotNull
 		case "t":
-			// The trigger is the constraint: its native definition carries the
-			// timing, events, deferral and function, and it can be disabled.
+			// PostgreSQL stores constraint triggers as constraints. The native
+			// definition carries the timing, events, deferral and function. The
+			// trigger's enabled state is recorded separately.
 			if !triggerState.Valid {
 				return fmt.Errorf("constraint trigger %q has no trigger", constraint.Name)
 			}

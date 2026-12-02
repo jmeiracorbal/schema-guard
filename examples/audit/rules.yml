@@ -1,4 +1,4 @@
-# Example rules file. Paths in `file` are relative to this directory.
+# `file` paths are relative to this directory.
 version: 1
 rules:
   - name: no-violations

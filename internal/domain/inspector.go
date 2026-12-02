@@ -1,4 +1,4 @@
-// Package domain defines the port implemented by each database introspection adapter.
+// Package domain defines the interfaces implemented by database adapters.
 package domain
 
 import (

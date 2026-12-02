@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Walks through the whole schema-guard workflow against a throwaway PostgreSQL.
-# Requires docker and go. Run it from anywhere: ./examples/payments/run.sh
+# Runs snapshot, check and audit against a temporary PostgreSQL container.
+# Requires Docker and Go. Run from any directory: ./examples/payments/run.sh
 set -uo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -13,7 +13,6 @@ cleanup() { docker rm -f "$name" >/dev/null 2>&1; rm -rf "$work"; }
 trap cleanup EXIT
 
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
-# show runs schema-guard, prints the command line, and reports its exit status.
 show() { printf '$ schema-guard %s\n' "$*"; sg "$@"; printf '(exit %s)\n' "$?"; }
 sql() { docker exec -i "$name" psql -q -v ON_ERROR_STOP=1 -U example example "$@"; }
 sg() { "$work/schema-guard" "$@"; }
@@ -30,31 +29,31 @@ step "1. Apply the first migration and capture the approved snapshot"
 sql < "$here/migrations/001_payments.sql" && sql < "$here/seed.sql"
 show snapshot "${engine[@]}" --output expected.json
 
-step "2. check: nothing changed since the snapshot"
+step "2. Check the approved snapshot"
 show check "${engine[@]}" --expected expected.json
 
-step "3. audit: the data satisfies the project rules (the cash payment is only a warning)"
+step "3. Audit the payments; the large cash payment produces a warning"
 show audit "${engine[@]}" --rules audit/rules.yml --allow-data
 
-step "4. A new migration: check reports it until the snapshot is approved again"
+step "4. Apply a migration and check against the old snapshot"
 sql < "$here/migrations/002_payments_currency.sql"
 show check "${engine[@]}" --expected expected.json
 show snapshot "${engine[@]}" --output expected.json
 show check "${engine[@]}" --expected expected.json
 
-step "5. Someone disables the guard trigger and inserts a payment without subtype"
+step "5. Disable the guard trigger and insert a payment without a subtype"
 sql -c "ALTER TABLE payments DISABLE TRIGGER payments_has_subtype" \
     -c "INSERT INTO payments (id, kind, amount) VALUES (4, 'card', 5.00)"
-echo "-- check sees the disabled trigger:"
+echo "-- check reports the disabled trigger:"
 show check "${engine[@]}" --expected expected.json
-echo "-- audit sees the orphan row:"
+echo "-- audit reports the payment without a subtype:"
 show audit "${engine[@]}" --rules audit/rules.yml --allow-data
 
-step "6. Someone drops the cascade: the foreign key is replaced by one without ON DELETE CASCADE"
+step "6. Replace the foreign key without ON DELETE CASCADE"
 sql -c "ALTER TABLE payments ENABLE TRIGGER payments_has_subtype" -c "DELETE FROM payments WHERE id = 4" \
     -c "ALTER TABLE payments_card DROP CONSTRAINT payments_card_id_kind_fkey" \
     -c "ALTER TABLE payments_card ADD CONSTRAINT payments_card_id_kind_fkey FOREIGN KEY (id, kind) REFERENCES payments (id, kind)"
-echo "-- check sees the changed constraint:"
+echo "-- check reports the changed constraint:"
 show check "${engine[@]}" --expected expected.json
-echo "-- audit sees the broken hierarchy:"
+echo "-- audit reports the broken hierarchy:"
 show audit "${engine[@]}" --rules audit/rules.yml --format json --allow-data

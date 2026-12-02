@@ -1,6 +1,6 @@
 version: 1
 rules:
-  # Built-in rule: the structure of the hierarchy, checked on the schema snapshot.
+  # Check the hierarchy's tables, keys and constraints.
   - name: payments-hierarchy
     severity: error
     supertype_subtype:
@@ -12,7 +12,7 @@ rules:
           kind: kind
           subtypes: [card, transfer, cash]
 
-  # Project rules: plain SQL, one file each. No rows returned means the rule passes.
+  # Each SQL file returns rows that violate a rule.
   - name: payments-without-subtype
     severity: error
     sql:
