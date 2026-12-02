@@ -75,6 +75,8 @@ For other engines, supply their native driver DSNs through `SCHEMA_GUARD_DSN`: M
 
 ## Audit rules
 
+New to schema-guard? The [getting started guide](docs/getting-started.md) walks through the whole workflow with a runnable example (`examples/payments`).
+
 `check` answers whether the database still matches an approved snapshot. `audit` answers whether it satisfies rules that your project declares, so each project keeps its own invariants while schema-guard runs and validates them.
 
 ```sh
@@ -203,7 +205,7 @@ Database adapters: `engines/postgres`, `engines/mysql`, `engines/mariadb`, `engi
 
 ## Limitations
 
-- `snapshot` and `check` inspect only structural metadata; no row data, procedures, views, triggers, events, policies, or standalone sequences. Unsupported specialized structures fail explicitly where detected. `audit` reads row data only through `sql` rules that declare `reads: data`, and only with `--allow-data`.
+- `snapshot` and `check` inspect only structural metadata; no row data, procedures, views, events, policies, or standalone sequences. PostgreSQL constraint triggers (`CREATE CONSTRAINT TRIGGER`) are part of the snapshot as constraints of type `trigger`, because PostgreSQL registers them as constraints: a missing, changed or disabled one is drift. Ordinary triggers are not captured yet. Unsupported specialized structures fail explicitly where detected. `audit` reads row data only through `sql` rules that declare `reads: data`, and only with `--allow-data`.
 - Schema comparison is not a migration planner. Snapshot comparison does not establish semantic equivalence of different native SQL expressions.
 - Concurrent DDL in MySQL and MariaDB can prevent a perfectly atomic metadata capture; avoid schema modifications during inspection.
 - SQLite retains native SQL definitions to detect changes in CHECK constraints and expression indexes where PRAGMA does not expose individual definitions.

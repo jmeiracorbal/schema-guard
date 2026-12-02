@@ -6,7 +6,10 @@ SELECT
     con.condeferred,
     con.convalidated,
     con.connoinherit,
-    pg_catalog.pg_get_constraintdef(con.oid, true),
+    CASE
+      WHEN con.contype = 't' THEN pg_catalog.pg_get_triggerdef(trg.oid, true)
+      ELSE pg_catalog.pg_get_constraintdef(con.oid, true)
+    END,
     pg_catalog.pg_get_expr(con.conbin, con.conrelid, true),
     COALESCE((
       SELECT pg_catalog.jsonb_agg(a.attname::text ORDER BY k.ordinal)::text
@@ -23,12 +26,14 @@ SELECT
     ), '[]'),
     con.confupdtype::text,
     con.confdeltype::text,
-    con.confmatchtype::text
+    con.confmatchtype::text,
+    trg.tgenabled::text
 FROM pg_catalog.pg_constraint AS con
 JOIN pg_catalog.pg_class AS c ON c.oid = con.conrelid
 JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
 LEFT JOIN pg_catalog.pg_class AS ref ON ref.oid = con.confrelid
 LEFT JOIN pg_catalog.pg_namespace AS ref_ns ON ref_ns.oid = ref.relnamespace
+LEFT JOIN pg_catalog.pg_trigger AS trg ON con.contype = 't' AND trg.tgconstraint = con.oid
 WHERE c.relkind IN ('r', 'p')
   AND LEFT(n.nspname::text, 3) <> 'pg_'
   AND n.nspname <> 'information_schema'

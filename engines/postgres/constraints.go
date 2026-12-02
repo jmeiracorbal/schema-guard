@@ -21,11 +21,11 @@ func inspectConstraints(ctx context.Context, tx *sql.Tx, filter any, result *sch
 		var constraint schema.Constraint
 		var kind, definition, columnsJSON, refColumnsJSON string
 		var deferrable, initiallyDeferred, validated, noInherit bool
-		var expr, refSchema, refName sql.NullString
+		var expr, refSchema, refName, triggerState sql.NullString
 		var onUpdate, onDelete, match string
 		if err := rows.Scan(&oid, &constraint.Name, &kind, &deferrable, &initiallyDeferred,
 			&validated, &noInherit, &definition, &expr, &columnsJSON,
-			&refSchema, &refName, &refColumnsJSON, &onUpdate, &onDelete, &match); err != nil {
+			&refSchema, &refName, &refColumnsJSON, &onUpdate, &onDelete, &match, &triggerState); err != nil {
 			return fmt.Errorf("scan constraint: %w", err)
 		}
 		constraint.Definition = &definition
@@ -76,6 +76,15 @@ func inspectConstraints(ctx context.Context, tx *sql.Tx, filter any, result *sch
 			constraint.Expression = &definition // expressions/operators are preserved in the native definition
 		case "n":
 			constraint.Type = schema.NotNull
+		case "t":
+			// The trigger is the constraint: its native definition carries the
+			// timing, events, deferral and function, and it can be disabled.
+			if !triggerState.Valid {
+				return fmt.Errorf("constraint trigger %q has no trigger", constraint.Name)
+			}
+			constraint.Type = schema.ConstraintTrigger
+			enabled := triggerState.String != "D"
+			constraint.Enforced = &enabled
 		default:
 			return fmt.Errorf("constraint %q: unsupported PostgreSQL kind %q", constraint.Name, kind)
 		}

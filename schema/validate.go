@@ -122,6 +122,10 @@ func (t Table) validate(engine Engine) error {
 			if (len(c.Columns) == 0 && c.Expression == nil) || c.References != nil {
 				return fmt.Errorf("constraint %q: invalid exclusion definition", c.Name)
 			}
+		case ConstraintTrigger:
+			if c.Definition == nil || *c.Definition == "" || len(c.Columns) != 0 || c.References != nil || c.Expression != nil {
+				return fmt.Errorf("constraint %q: invalid constraint trigger definition", c.Name)
+			}
 		default:
 			return fmt.Errorf("constraint %q: unsupported kind %q", c.Name, c.Type)
 		}

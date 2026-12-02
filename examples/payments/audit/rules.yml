@@ -1,0 +1,26 @@
+version: 1
+rules:
+  # Built-in rule: the structure of the hierarchy, checked on the schema snapshot.
+  - name: payments-hierarchy
+    severity: error
+    supertype_subtype:
+      schema: public
+      naming: "{base}_{kind}"
+      hierarchies:
+        - base: payments
+          key: id
+          kind: kind
+          subtypes: [card, transfer, cash]
+
+  # Project rules: plain SQL, one file each. No rows returned means the rule passes.
+  - name: payments-without-subtype
+    severity: error
+    sql:
+      file: sql/payments_without_subtype.sql
+      reads: data
+
+  - name: large-cash-payments
+    severity: warning
+    sql:
+      file: sql/large_cash_payments.sql
+      reads: data
