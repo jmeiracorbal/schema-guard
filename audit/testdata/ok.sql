@@ -4,6 +4,7 @@ CREATE TABLE audit_ok.items (
     id   uuid PRIMARY KEY,
     kind varchar(10) NOT NULL CHECK (kind IN ('a', 'b')),
     name text NOT NULL,
+    name_lower text GENERATED ALWAYS AS (lower(name)) STORED,
     UNIQUE (id, kind)
 );
 

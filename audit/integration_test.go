@@ -127,6 +127,7 @@ func TestHierarchyDefects(t *testing.T) {
 	}
 	want := []struct{ subject, detail string }{
 		{"items", "ties name to the kind"},
+		{"items", `column "source_kind" is generated from the kind`},
 		{"items_a", "ON DELETE RESTRICT"},
 		{"items_b", "not found"},
 		{"items_c", "not declared in subtypes"},
