@@ -107,6 +107,10 @@ const (
 	Check      ConstraintType = "check"
 	Exclusion  ConstraintType = "exclusion"
 	NotNull    ConstraintType = "not_null"
+	// ConstraintTrigger is a PostgreSQL constraint trigger (CREATE CONSTRAINT
+	// TRIGGER). PostgreSQL registers it as a constraint. Definition holds the
+	// native trigger definition and Enforced is false while it is disabled.
+	ConstraintTrigger ConstraintType = "trigger"
 )
 
 type Reference struct {

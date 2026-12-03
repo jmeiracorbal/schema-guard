@@ -19,7 +19,7 @@ import (
 	"github.com/jmeiracorbal/schema-guard/schema"
 )
 
-// adapter is what every engine offers: structural inspection and read-only queries.
+// adapter combines structural inspection with read-only queries.
 type adapter interface {
 	domain.Inspector
 	domain.Querier

@@ -1,0 +1,26 @@
+version: 1
+rules:
+  # Check the hierarchy's tables, keys and constraints.
+  - name: payments-hierarchy
+    severity: error
+    supertype_subtype:
+      schema: public
+      naming: "{base}_{kind}"
+      hierarchies:
+        - base: payments
+          key: id
+          kind: kind
+          subtypes: [card, transfer, cash]
+
+  # Each SQL file returns rows that violate a rule.
+  - name: payments-without-subtype
+    severity: error
+    sql:
+      file: sql/payments_without_subtype.sql
+      reads: data
+
+  - name: large-cash-payments
+    severity: warning
+    sql:
+      file: sql/large_cash_payments.sql
+      reads: data

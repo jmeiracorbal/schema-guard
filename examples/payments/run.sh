@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Runs snapshot, check and audit against a temporary PostgreSQL container.
+# Requires Docker and Go. Run from any directory: ./examples/payments/run.sh
+set -uo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+work="$(mktemp -d)"
+name="schema-guard-example-$$"
+port="${PORT:-55432}"
+export SCHEMA_GUARD_DSN="postgres://example:example@127.0.0.1:$port/example?sslmode=disable"
+
+cleanup() { docker rm -f "$name" >/dev/null 2>&1; rm -rf "$work"; }
+trap cleanup EXIT
+
+step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
+show() { printf '$ schema-guard %s\n' "$*"; sg "$@"; printf '(exit %s)\n' "$?"; }
+sql() { docker exec -i "$name" psql -q -v ON_ERROR_STOP=1 -U example example "$@"; }
+sg() { "$work/schema-guard" "$@"; }
+engine=(--engine postgresql --schema public)
+
+step "Build schema-guard and start a throwaway PostgreSQL"
+cp -R "$here/audit" "$work/audit" && cd "$work" || exit 1
+(cd "$here/../.." && go build -o "$work/schema-guard" ./cmd/schema-guard) || exit 1
+docker run -d --name "$name" -p "$port:5432" -e POSTGRES_USER=example -e POSTGRES_PASSWORD=example \
+  -e POSTGRES_DB=example postgres:16-alpine >/dev/null || exit 1
+until docker exec "$name" pg_isready -h 127.0.0.1 -U example >/dev/null 2>&1; do sleep 0.5; done
+
+step "1. Apply the first migration and capture the approved snapshot"
+sql < "$here/migrations/001_payments.sql" && sql < "$here/seed.sql"
+show snapshot "${engine[@]}" --output expected.json
+
+step "2. Check the approved snapshot"
+show check "${engine[@]}" --expected expected.json
+
+step "3. Audit the payments; the large cash payment produces a warning"
+show audit "${engine[@]}" --rules audit/rules.yml --allow-data
+
+step "4. Apply a migration and check against the old snapshot"
+sql < "$here/migrations/002_payments_currency.sql"
+show check "${engine[@]}" --expected expected.json
+show snapshot "${engine[@]}" --output expected.json
+show check "${engine[@]}" --expected expected.json
+
+step "5. Disable the guard trigger and insert a payment without a subtype"
+sql -c "ALTER TABLE payments DISABLE TRIGGER payments_has_subtype" \
+    -c "INSERT INTO payments (id, kind, amount) VALUES (4, 'card', 5.00)"
+echo "-- check reports the disabled trigger:"
+show check "${engine[@]}" --expected expected.json
+echo "-- audit reports the payment without a subtype:"
+show audit "${engine[@]}" --rules audit/rules.yml --allow-data
+
+step "6. Replace the foreign key without ON DELETE CASCADE"
+sql -c "ALTER TABLE payments ENABLE TRIGGER payments_has_subtype" -c "DELETE FROM payments WHERE id = 4" \
+    -c "ALTER TABLE payments_card DROP CONSTRAINT payments_card_id_kind_fkey" \
+    -c "ALTER TABLE payments_card ADD CONSTRAINT payments_card_id_kind_fkey FOREIGN KEY (id, kind) REFERENCES payments (id, kind)"
+echo "-- check reports the changed constraint:"
+show check "${engine[@]}" --expected expected.json
+echo "-- audit reports the broken hierarchy:"
+show audit "${engine[@]}" --rules audit/rules.yml --format json --allow-data

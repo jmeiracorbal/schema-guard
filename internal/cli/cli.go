@@ -118,7 +118,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		fmt.Fprintf(stderr, "unsupported engine %q\n", engine)
 		return ExitError
 	}
-	// Rules are validated before anything touches the database: a broken rules file needs neither a DSN nor a connection.
+	// Validate rules before reading the DSN or opening a connection.
 	var rules *audit.Rules
 	if command == "audit" {
 		var err error

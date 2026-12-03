@@ -45,7 +45,7 @@ func TestPostgreSQLIntegration(t *testing.T) {
 	})
 	for _, name := range []string{
 		"schema.sql", "accounts.sql", "orders.sql", "account_index.sql",
-		"events.sql", "events_partition.sql",
+		"events.sql", "events_partition.sql", "constraint_trigger.sql",
 	} {
 		executeFixture(t, ctx, db, name)
 	}
@@ -102,6 +102,14 @@ func TestPostgreSQLIntegration(t *testing.T) {
 	if !foundFK {
 		t.Fatal("foreign key not detected")
 	}
+	trigger := findConstraint(t, orders, "orders_checked")
+	if trigger.Type != schema.ConstraintTrigger || trigger.Definition == nil ||
+		!strings.Contains(*trigger.Definition, "CONSTRAINT TRIGGER") ||
+		!strings.Contains(*trigger.Definition, "DEFERRABLE INITIALLY DEFERRED") ||
+		!strings.Contains(*trigger.Definition, "orders_check()") ||
+		trigger.Enforced == nil || !*trigger.Enforced || len(trigger.Columns) != 0 {
+		t.Fatalf("constraint trigger not captured: %+v", trigger)
+	}
 	partition := findTable(t, first, "events_2026")
 	if partition.Kind != "table_partition" || partition.Parent == nil || partition.Parent.Name != "events" || partition.PartitionBound == nil {
 		t.Fatalf("partition definition not captured: %+v", partition)
@@ -144,6 +152,29 @@ func TestPostgreSQLIntegration(t *testing.T) {
 	}
 	if !added {
 		t.Fatalf("new column not detected: %+v", changes)
+	}
+
+	// A disabled, then dropped, constraint trigger is drift.
+	executeFixture(t, ctx, db, "disable_constraint_trigger.sql")
+	disabled, err := inspector.Inspect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if off := findConstraint(t, findTable(t, disabled, "orders"), "orders_checked"); off.Enforced == nil || *off.Enforced {
+		t.Fatalf("disabled trigger must not be enforced: %+v", off)
+	}
+	changes, err = diff.Compare(after, disabled)
+	if err != nil || len(changes.Constraints) != 1 || changes.Constraints[0].Kind != diff.Modified || changes.Constraints[0].Name != "orders_checked" {
+		t.Fatalf("disabling the trigger must be reported: %+v, %v", changes, err)
+	}
+	executeFixture(t, ctx, db, "drop_constraint_trigger.sql")
+	dropped, err := inspector.Inspect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes, err = diff.Compare(disabled, dropped)
+	if err != nil || len(changes.Constraints) != 1 || changes.Constraints[0].Kind != diff.Removed {
+		t.Fatalf("dropping the trigger must be reported: %+v, %v", changes, err)
 	}
 
 	invalid, err := postgres.New(db, postgres.Options{Schemas: []string{"schema_guard_integration'; DROP SCHEMA schema_guard_integration; --"}})
@@ -189,4 +220,15 @@ func findColumn(t *testing.T, table schema.Table, name string) schema.Column {
 	}
 	t.Fatalf("column %s missing", name)
 	return schema.Column{}
+}
+
+func findConstraint(t *testing.T, table schema.Table, name string) schema.Constraint {
+	t.Helper()
+	for _, constraint := range table.Constraints {
+		if constraint.Name == name {
+			return constraint
+		}
+	}
+	t.Fatalf("constraint %s missing", name)
+	return schema.Constraint{}
 }
