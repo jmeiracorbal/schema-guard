@@ -82,6 +82,14 @@ func TestHierarchyViolations(t *testing.T) {
 			s.Tables[0].Constraints = append(s.Tables[0].Constraints,
 				check("name_by_kind", []string{"kind", "name"}, "((kind = 'a') OR (name IS NULL))"))
 		}, "items", "ties name to the kind"},
+		{"base column generated from kind", func(s *schema.Snapshot) {
+			generated := "STORED: CASE WHEN ((kind)::text = 'a'::text) THEN 'x'::text ELSE 'y'::text END"
+			s.Tables[0].Columns = append(s.Tables[0].Columns, schema.Column{Name: "family", Position: 4, DataType: "text", Generated: &generated})
+		}, "items", `column "family" is generated from the kind`},
+		{"base column generated from quoted kind", func(s *schema.Snapshot) {
+			generated := `VIRTUAL: upper(("kind")::text)`
+			s.Tables[0].Columns = append(s.Tables[0].Columns, schema.Column{Name: "shout", Position: 4, DataType: "text", Generated: &generated})
+		}, "items", `column "shout" is generated from the kind`},
 		{"subtype missing", func(s *schema.Snapshot) { s.Tables = s.Tables[:2] }, "items_b", "not found"},
 		{"subtype lacks key column", func(s *schema.Snapshot) {
 			s.Tables[tableIndex(s, "items_a")].Columns = columns("kind")
@@ -151,5 +159,23 @@ func TestHierarchyUnrelatedForeignKeyIsNotASubtype(t *testing.T) {
 		}})
 	if got := evaluateHierarchies(rule(), snapshot); len(got) != 0 {
 		t.Fatalf("a plain reference to the base is not a subtype: %+v", got)
+	}
+}
+
+func TestHierarchyGeneratedColumnsUnrelatedToKindAreAllowed(t *testing.T) {
+	for _, expression := range []string{
+		"STORED: lower((name)::text)",
+		"STORED: ((name)::text || 'kind'::text)",
+		"STORED: ((subkind)::text || (kind_id)::text)",
+		"IDENTITY ALWAYS",
+		"IDENTITY BY DEFAULT",
+	} {
+		snapshot := validSnapshot()
+		generated := expression
+		snapshot.Tables[0].Columns = append(snapshot.Tables[0].Columns,
+			schema.Column{Name: "derived", Position: 4, DataType: "text", Generated: &generated})
+		if got := evaluateHierarchies(rule(), snapshot); len(got) != 0 {
+			t.Errorf("%q must not be reported: %+v", expression, got)
+		}
 	}
 }

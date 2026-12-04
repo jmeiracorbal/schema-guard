@@ -119,9 +119,9 @@ For each hierarchy, the rule requires:
 - A foreign key from each subtype to the base that maps both the key and kind columns and uses `ON DELETE CASCADE`.
 - A `CHECK` that pins each subtype's kind to its declared kind.
 
-The rule rejects a `CHECK` on the base that ties another column to the kind; that column belongs in the subtype. It also rejects tables that reference the base by key and kind without appearing in `subtypes`.
+The rule rejects a `CHECK` on the base that ties another column to the kind, and a generated column of the base computed from the kind (a `CASE WHEN kind = ...` that derives a value from it); that value belongs in the subtype or in a catalog table. It also rejects tables that reference the base by key and kind without appearing in `subtypes`.
 
-It needs the columns each `CHECK` constraint touches, which only PostgreSQL reports. The rule fails explicitly on other engines. The check on the kind compares quoted literals; it does not parse the expression.
+It needs the columns each `CHECK` constraint touches, which only PostgreSQL reports. The rule fails explicitly on other engines. The check on the kind compares quoted literals, and the generated-column check looks for the kind column's name in the expression outside string literals; neither parses the expression.
 
 ### `sql`
 

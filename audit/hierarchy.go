@@ -3,6 +3,7 @@ package audit
 import (
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/jmeiracorbal/schema-guard/schema"
 )
@@ -19,8 +20,9 @@ type Violation struct {
 // one subtype table per declared kind whose primary key is the key column, that
 // references the base through a foreign key holding (key, kind) with ON DELETE
 // CASCADE, and that pins its kind with a CHECK naming exactly that kind. It
-// forbids any CHECK on the base that ties another column to the kind, and any
-// table that references the base like a subtype without being declared.
+// forbids any CHECK on the base that ties another column to the kind, any
+// generated column of the base computed from the kind, and any table that
+// references the base like a subtype without being declared.
 //
 // Only PostgreSQL reports the columns a CHECK constraint touches, which the
 // purity and kind-pinning checks need; the caller rejects other engines.
@@ -48,6 +50,12 @@ func evaluateHierarchies(rule *HierarchyRule, snapshot schema.Snapshot) []Violat
 			if c.Type == schema.Check && contains(c.Columns, h.Kind) && len(c.Columns) > 1 {
 				add(h.Base, "check %q ties %s to the kind; a column that depends on the kind belongs in its subtype",
 					c.Name, strings.Join(without(c.Columns, h.Kind), ", "))
+			}
+		}
+		for _, column := range base.Columns {
+			if column.Name != h.Kind && generatedFrom(column, h.Kind) {
+				add(h.Base, "column %q is generated from the kind; a value that depends on the kind belongs in a catalog table or in its subtype",
+					column.Name)
 			}
 		}
 		declared := make(map[string]struct{}, len(h.Subtypes))
@@ -155,6 +163,49 @@ func pinsKind(expression, kind string, kinds []string) bool {
 		}
 	}
 	return true
+}
+
+// generatedFrom reports whether column is a stored or virtual generated column
+// whose expression refers to the kind column. The snapshot keeps the expression
+// as text, so it looks for the name as an identifier outside string literals;
+// it does not parse the expression.
+func generatedFrom(column schema.Column, kind string) bool {
+	if column.Generated == nil {
+		return false
+	}
+	expression, ok := strings.CutPrefix(*column.Generated, "STORED: ")
+	if !ok {
+		if expression, ok = strings.CutPrefix(*column.Generated, "VIRTUAL: "); !ok {
+			return false
+		}
+	}
+	return referencesIdentifier(expression, kind)
+}
+
+// referencesIdentifier reports whether name appears in expression as an
+// identifier, bare or double-quoted, ignoring single-quoted literals.
+func referencesIdentifier(expression, name string) bool {
+	var code strings.Builder
+	inLiteral := false
+	for _, r := range expression {
+		switch {
+		case r == '\'':
+			inLiteral = !inLiteral
+			code.WriteRune(' ')
+		case inLiteral:
+		default:
+			code.WriteRune(r)
+		}
+	}
+	text := strings.ReplaceAll(code.String(), `"`+name+`"`, " "+name+" ")
+	for _, word := range strings.FieldsFunc(text, func(r rune) bool {
+		return !(r == '_' || r == '$' || unicode.IsLetter(r) || unicode.IsDigit(r))
+	}) {
+		if word == name {
+			return true
+		}
+	}
+	return false
 }
 
 func hasColumn(table schema.Table, name string) bool {
